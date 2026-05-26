@@ -1,0 +1,90 @@
+---
+- name: Create prometheus group
+  group:
+    name: "{{ prometheus_group }}"
+    system: yes
+
+- name: Create prometheus user
+  user:
+    name: "{{ prometheus_user }}"
+    group: "{{ prometheus_group }}"
+    shell: /sbin/nologin
+    system: yes
+    create_home: no
+
+- name: Create directories
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ prometheus_user }}"
+    group: "{{ prometheus_group }}"
+    mode: '0755'
+  loop:
+    - "{{ prometheus_install_dir }}"
+    - "{{ prometheus_data_dir }}"
+    - /etc/prometheus
+
+- name: Copy Prometheus tarball
+  copy:
+    src: "prometheus-{{ prometheus_version }}.linux-amd64.tar.gz"
+    dest: /tmp/prometheus.tar.gz
+
+- name: Extract Prometheus
+  unarchive:
+    src: /tmp/prometheus.tar.gz
+    dest: /tmp
+    remote_src: yes
+
+- name: Copy binaries
+  copy:
+    remote_src: yes
+    src: "/tmp/prometheus-{{ prometheus_version }}.linux-amd64/{{ item }}"
+    dest: "{{ prometheus_install_dir }}/{{ item }}"
+    mode: '0755'
+    owner: root
+    group: root
+  loop:
+    - prometheus
+    - promtool
+
+- name: Copy consoles
+  copy:
+    remote_src: yes
+    src: "/tmp/prometheus-{{ prometheus_version }}.linux-amd64/{{ item }}"
+    dest: "/etc/prometheus/{{ item }}"
+    owner: "{{ prometheus_user }}"
+    group: "{{ prometheus_group }}"
+  loop:
+    - consoles
+    - console_libraries
+
+- name: Configure prometheus.yml
+  template:
+    src: prometheus.yml.j2
+    dest: /etc/prometheus/prometheus.yml
+    owner: "{{ prometheus_user }}"
+    group: "{{ prometheus_group }}"
+    mode: '0644'
+  notify: restart prometheus
+
+- name: Install systemd service
+  template:
+    src: prometheus.service.j2
+    dest: /etc/systemd/system/prometheus.service
+    mode: '0644'
+  notify: restart prometheus
+
+- name: Open firewall
+    command:
+    firewall-cmd --add-port "{{ prometheus_port }}/tcp" 
+    permanent: yes
+    immediate: yes
+    state: enabled
+  ignore_errors: yes
+
+- name: Start prometheus
+  systemd:
+    name: prometheus
+    daemon_reload: yes
+    enabled: yes
+    state: started
